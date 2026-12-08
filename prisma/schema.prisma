@@ -1,0 +1,508 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  HR_MANAGER
+  RECRUITER
+  VIEWER
+}
+
+enum JobStatus {
+  ACTIVE
+  DRAFT
+  PAUSED
+  CLOSED
+  ARCHIVED
+}
+
+enum PipelineStage {
+  APPLICATION_RECEIVED
+  RESUME_PROCESSING
+  PROFILE_READY
+  RECRUITER_REVIEW
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  INTERVIEW_COMPLETED
+  ASSESSMENT_PENDING
+  OFFER_STAGE
+  HIRED
+  HUMAN_REJECTED
+  WITHDRAWN
+}
+
+enum ProcessingStatus {
+  QUEUED
+  PROCESSING
+  SCORED
+  EXTRACTION_FAILED
+  NEEDS_JOB_ASSIGNMENT
+  DUPLICATE_SKIPPED
+}
+
+enum ExtractionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DuplicateStatus {
+  NEW
+  MULTIPLE_APPLICATION
+  UPDATED_RESUME
+  POSSIBLE_DUPLICATE_IDENTITY
+}
+
+enum CommStatus {
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  REJECTED
+  FAILED
+}
+
+enum InterviewStatus {
+  PROPOSED
+  CONFIRMED
+  COMPLETED
+  RESCHEDULED
+  CANCELLED
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  NOT_CONNECTED
+  NEEDS_CONFIGURATION
+  TESTING
+  ERROR
+  DISABLED
+  NOT_IMPLEMENTED
+}
+
+enum ExecutionStatus {
+  SUCCESS
+  FAILED
+  RUNNING
+  UNKNOWN
+  NOT_CONFIGURED
+}
+
+model Organization {
+  id           String   @id @default(cuid())
+  name         String
+  slug         String   @unique
+  settingsJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  users              User[]
+  jobs               Job[]
+  candidates         Candidate[]
+  resumes            Resume[]
+  applications       Application[]
+  stageHistory       StageHistory[]
+  reviewLogs         ReviewLog[]
+  auditLogs          AuditLog[]
+  analyticsEvents    AnalyticsEvent[]
+  reports            Report[]
+  errorLogs          ErrorLog[]
+  commsQueue         CommsQueue[]
+  interviews         Interview[]
+  integrations       IntegrationConfig[]
+  workflowExecutions WorkflowExecution[]
+  notifications      Notification[]
+}
+
+model User {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String       @unique
+  name           String
+  passwordHash   String
+  role           UserRole     @default(RECRUITER)
+  department     String?
+  isActive       Boolean      @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  notifications Notification[]
+
+  @@index([organizationId])
+}
+
+model Job {
+  id                        String       @id @default(cuid())
+  jobId                     String
+  organizationId            String
+  organization              Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title                     String
+  department                String
+  hiringManager             String
+  location                  String
+  employmentType            String       @default("Full-time")
+  description               String
+  responsibilitiesJson      Json         @default("[]")
+  mandatorySkills           Json         @default("[]")
+  preferredSkills           Json         @default("[]")
+  minExperienceYears        Float        @default(0)
+  experienceDomain          String?
+  educationRequirementsJson Json         @default("{}")
+  requiredCertifications    Json         @default("[]")
+  optionalRequirements      Json         @default("[]")
+  status                    JobStatus    @default(ACTIVE)
+  applicationDeadline       DateTime?
+  requirementsJson          Json?
+  weightsJson               Json         @default("{\"required_skills\":35,\"preferred_skills\":15,\"relevant_experience\":20,\"projects\":15,\"certifications\":5,\"qualifications\":10}")
+  needsClarification        Boolean      @default(false)
+  complianceFlagsJson       Json         @default("[]")
+  source                    String       @default("portal")
+  recruiterOwner            String?
+  isDemo                    Boolean      @default(false)
+  createdAt                 DateTime     @default(now())
+  updatedAt                 DateTime     @updatedAt
+
+  applications Application[]
+  interviews   Interview[]
+
+  @@unique([organizationId, jobId])
+  @@index([organizationId, status])
+  @@index([organizationId, isDemo])
+}
+
+model Candidate {
+  id                 String       @id @default(cuid())
+  candidateId        String
+  organizationId     String
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  identityKey        String
+  fullName           String
+  email              String?
+  phone              String?
+  location           String?
+  linkedinUrl        String?
+  githubUrl          String?
+  portfolioUrl       String?
+  profileJson        Json         @default("{}")
+  latestResumeHash   String?
+  resumeVersionCount Int          @default(0)
+  applicationCount   Int          @default(0)
+  identityReviewFlag Boolean      @default(false)
+  atsStatus          String       @default("INTERNAL_SYNCED")
+  atsRef             String?
+  isDemo             Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  resumes      Resume[]
+  applications Application[]
+  commsQueue   CommsQueue[]
+  interviews   Interview[]
+
+  @@unique([organizationId, candidateId])
+  @@index([organizationId, identityKey])
+  @@index([organizationId, email])
+  @@index([organizationId, isDemo])
+}
+
+model Resume {
+  id               String           @id @default(cuid())
+  resumeId         String
+  organizationId   String
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  candidateId      String?
+  candidate        Candidate?       @relation(fields: [candidateId], references: [id], onDelete: SetNull)
+  fileHash         String
+  textHash         String?
+  filename         String
+  mimeType         String
+  sizeBytes        Int
+  sourceChannel    String           @default("MANUAL_UPLOAD")
+  sourceRef        String?
+  storageRef       String
+  extractionMethod String?
+  extractionStatus ExtractionStatus @default(PENDING)
+  versionNo        Int              @default(1)
+  rawText          String?
+  errorMessage     String?
+  isDemo           Boolean          @default(false)
+  receivedAt       DateTime         @default(now())
+  processedAt      DateTime?
+
+  applications Application[]
+
+  @@unique([organizationId, resumeId])
+  @@index([organizationId, fileHash])
+  @@index([organizationId, extractionStatus])
+}
+
+model Application {
+  id                    String           @id @default(cuid())
+  applicationId         String
+  organizationId        String
+  organization          Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  candidateId           String
+  candidate             Candidate        @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  candidateName         String
+  jobId                 String
+  job                   Job              @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobTitle              String
+  resumeId              String
+  resume                Resume           @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  stage                 PipelineStage    @default(APPLICATION_RECEIVED)
+  processingStatus      ProcessingStatus @default(QUEUED)
+  matchScore            Float?
+  scoreBreakdownJson    Json?
+  scoreExplanationsJson Json?
+  matchingSkills        Json             @default("[]")
+  missingRequired       Json             @default("[]")
+  evidenceJson          Json             @default("[]")
+  clarificationsJson    Json             @default("[]")
+  mandatoryGaps         Json             @default("[]")
+  reviewRequired        Boolean          @default(true)
+  summaryShort          String?
+  summaryDetailed       String?
+  summaryJobSpecific    String?
+  injectionSuspected    Boolean          @default(false)
+  injectionFlagsJson    Json             @default("[]")
+  duplicateStatus       DuplicateStatus  @default(NEW)
+  duplicateOf           String?
+  sourceChannel         String           @default("MANUAL_UPLOAD")
+  recruiterOwner        String?
+  atsStatus             String           @default("INTERNAL_SYNCED")
+  isDemo                Boolean          @default(false)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  stageHistory StageHistory[]
+  reviewLogs   ReviewLog[]
+  commsQueue   CommsQueue[]
+  interviews   Interview[]
+
+  @@unique([organizationId, applicationId])
+  @@index([organizationId, jobId, matchScore])
+  @@index([organizationId, stage])
+  @@index([organizationId, processingStatus])
+  @@index([organizationId, isDemo])
+}
+
+model StageHistory {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicationId  String
+  application    Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStage      PipelineStage?
+  toStage        PipelineStage
+  changedByName  String
+  changedByEmail String
+  reason         String?
+  timestamp      DateTime      @default(now())
+
+  @@index([organizationId, applicationId])
+}
+
+model ReviewLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicationId  String
+  application    Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  reviewerName   String
+  reviewerEmail  String
+  action         String
+  comments       String?
+  previousStatus String?
+  newStatus      String?
+  metadataJson   Json         @default("{}")
+  timestamp      DateTime     @default(now())
+
+  @@index([organizationId, applicationId])
+}
+
+model AuditLog {
+  id                      String       @id @default(cuid())
+  organizationId          String
+  organization            Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorId                 String?
+  actorName               String
+  actorEmail              String?
+  entityType              String
+  entityId                String
+  action                  String
+  detailsJson             Json         @default("{}")
+  protectedAttributesUsed Boolean      @default(false)
+  ipAddress               String?
+  timestamp               DateTime     @default(now())
+
+  @@index([organizationId, timestamp])
+  @@index([organizationId, entityType, entityId])
+}
+
+model AnalyticsEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  eventType      String
+  jobId          String?
+  applicationId  String?
+  metadataJson   Json         @default("{}")
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, eventType, createdAt])
+}
+
+model Report {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reportType     String
+  title          String
+  periodStart    DateTime
+  periodEnd      DateTime
+  payloadJson    Json
+  generatedBy    String
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+}
+
+model ErrorLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workflowName   String
+  stage          String
+  severity       String       @default("ERROR")
+  message        String
+  detailsJson    Json         @default("{}")
+  applicationId  String?
+  resumeId       String?
+  retryable      Boolean      @default(false)
+  retryCount     Int          @default(0)
+  resolved       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  resolvedAt     DateTime?
+
+  @@index([organizationId, resolved, createdAt])
+}
+
+model CommsQueue {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicationId  String
+  application    Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateId    String
+  candidate      Candidate    @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  recipientEmail String
+  recipientName  String
+  commType       String
+  subject        String
+  body           String
+  status         CommStatus   @default(PENDING_APPROVAL)
+  createdBy      String
+  approvedBy     String?
+  approvedAt     DateTime?
+  sentAt         DateTime?
+  errorMessage   String?
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, status])
+}
+
+model Interview {
+  id                    String          @id @default(cuid())
+  organizationId        String
+  organization          Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicationId         String
+  application           Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateId           String
+  candidate             Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId                 String
+  job                   Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  interviewerName       String
+  interviewerEmail      String
+  interviewDate         DateTime
+  startTime             String
+  endTime               String
+  interviewType         String          @default("VIDEO")
+  status                InterviewStatus @default(PROPOSED)
+  availabilityConfirmed Boolean         @default(false)
+  locationOrLink        String?
+  calendarEventId       String?
+  notes                 String?
+  isDemo                Boolean         @default(false)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([organizationId, interviewDate])
+  @@index([organizationId, status])
+}
+
+model IntegrationConfig {
+  id               String            @id @default(cuid())
+  organizationId   String
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provider         String
+  displayName      String
+  category         String
+  status           IntegrationStatus @default(NOT_CONNECTED)
+  enabled          Boolean           @default(false)
+  configJson       Json              @default("{}")
+  encryptedSecrets String?
+  lastTestedAt     DateTime?
+  lastError        String?
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([organizationId, provider])
+}
+
+model WorkflowExecution {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workflowKey    String
+  workflowId     String
+  workflowName   String
+  executionId    String?
+  triggerSource  String          @default("APP")
+  status         ExecutionStatus @default(UNKNOWN)
+  durationMs     Int?
+  payloadSummary Json            @default("{}")
+  errorMessage   String?
+  retryable      Boolean         @default(false)
+  startedAt      DateTime        @default(now())
+  finishedAt     DateTime?
+
+  @@index([organizationId, workflowKey, startedAt])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  type           String
+  title          String
+  message        String
+  link           String?
+  read           Boolean      @default(false)
+  metadataJson   Json         @default("{}")
+  isDemo         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, read, createdAt])
+}
